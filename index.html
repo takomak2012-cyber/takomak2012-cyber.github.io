@@ -20,6 +20,7 @@
      padding:13px 16px;margin-bottom:10px}
   li a{color:#f5a04c;text-decoration:none;font-weight:600;font-size:15.5px}
   li a:hover{text-decoration:underline}
+  li .stats{color:#8fa3ab;font-size:12.5px;margin-left:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
   li .d{color:#8fa3ab;font-size:13px;margin-top:2px}
   li .u{color:#5f7078;font-size:11.5px;margin-top:3px;word-break:break-all}
   .err{color:#ff9b8a;font-size:13px}
@@ -65,6 +66,7 @@
     "GrafikSmen":           ["График смен", "Расписание смен, календарь, будильник и погода"],
     "bunch":                ["Bunch", "70+ смешных звуков для розыгрышей"],
     "windyblacksea":        ["WindyBlackSea", "Погода, волны и температура воды Черноморского побережья"],
+    "deepseek-peak-widget": ["DeepSeek Peak Widget", "Виджет пиковых часов и баланса DeepSeek API для Linux, Windows и Android"],
     "SeaBattlePirates-site": ["Морской бой: пираты", "Пиратский морской бой: 20 локаций, 100 боёв, 20 боссов, дуэли по Bluetooth"]
   };
 
@@ -73,7 +75,42 @@
     return "https://" + USER.toLowerCase() + ".github.io/" + repo.name + "/";
   }
 
-  function render(sites, fromCache) {
+  var STATS_TTL = 60 * 60 * 1000;
+  function loadStatsCache() {
+    try { return JSON.parse(localStorage.getItem("appsStats") || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveStatsCache(obj) {
+    try { localStorage.setItem("appsStats", JSON.stringify(obj)); } catch (e) {}
+  }
+  function fetchDownloadStats(repo) {
+    var url = "https://api.github.com/repos/" + USER + "/" + repo + "/releases?per_page=100";
+    return fetch(url, { headers: { "Accept": "application/vnd.github+json" } })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (rels) {
+        if (!Array.isArray(rels)) return null;
+        var total = 0, latest = null;
+        rels.forEach(function (rel) {
+          if (!rel || rel.draft) return;
+          if (!latest) latest = rel;
+          (rel.assets || []).forEach(function (asset) {
+            total += Number(asset.download_count) || 0;
+          });
+        });
+        var version = 0;
+        if (latest) {
+          (latest.assets || []).forEach(function (asset) {
+            version += Number(asset.download_count) || 0;
+          });
+        }
+        return { version: version, total: total, tag: latest ? (latest.tag_name || "") : "" };
+      })
+      .catch(function () { return null; });
+  }
+
+  function render(sites, fromCache, statsMap) {
     var list = document.getElementById("list");
     list.innerHTML = "";
     sites.forEach(function (s) {
@@ -83,6 +120,15 @@
       a.href = s.url;
       a.textContent = s.title;
       li.appendChild(a);
+      var st = statsMap && statsMap[s.repo];
+      var stats = document.createElement("span");
+      stats.className = "stats";
+      if (st) {
+        stats.textContent = "· скачано этой версии: " + st.version + " · всего: " + st.total;
+      } else if (st === null) {
+        stats.textContent = "· статистика недоступна";
+      }
+      li.appendChild(stats);
       if (s.desc) {
         var d = document.createElement("div");
         d.className = "d";
@@ -115,6 +161,7 @@
           .map(function (r) {
             var known = KNOWN[r.name];
             return {
+              repo: r.name,
               title: known ? known[0] : r.name,
               desc: known ? known[1] : (r.description || ""),
               url: siteUrl(r)
@@ -124,14 +171,41 @@
         try {
           localStorage.setItem("appsCatalog", JSON.stringify({ t: Date.now(), sites: sites }));
         } catch (e) {}
-        render(sites, false);
+        var statsCache = loadStatsCache();
+        var jobs = sites.map(function (s) {
+          if (s.title === "Сайт разработчика") return Promise.resolve(null);
+          var cached = statsCache[s.repo];
+          if (cached && Date.now() - (cached.t || 0) < STATS_TTL) {
+            return Promise.resolve({ version: cached.version, total: cached.total, tag: cached.tag });
+          }
+          return fetchDownloadStats(s.repo).then(function (st) {
+            if (st) {
+              st.t = Date.now();
+              statsCache[s.repo] = st;
+            }
+            return st;
+          });
+        });
+        return Promise.all(jobs).then(function (results) {
+          var statsMap = {};
+          sites.forEach(function (s, i) {
+            if (s.title !== "Сайт разработчика") statsMap[s.repo] = results[i];
+          });
+          saveStatsCache(statsCache);
+          render(sites, false, statsMap);
+        });
       })
       .catch(function (err) {
         // Нет интернета или лимит запросов GitHub API — показываем последний сохранённый список.
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem("appsCatalog")); } catch (e) {}
         if (cached && cached.sites) {
-          render(cached.sites, true);
+          var statsCache = loadStatsCache();
+          var statsMap = {};
+          cached.sites.forEach(function (s) {
+            if (s.repo && statsCache[s.repo]) statsMap[s.repo] = statsCache[s.repo];
+          });
+          render(cached.sites, true, statsMap);
         } else {
           document.getElementById("status").innerHTML =
             '<span class="err">Не удалось обновить список (' + err.message +
