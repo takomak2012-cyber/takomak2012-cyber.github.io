@@ -115,6 +115,7 @@
     list.innerHTML = "";
     sites.forEach(function (s) {
       if (s.title === "Сайт разработчика") return; // сам каталог не показываем как пункт списка
+      if (s.repo === "PobegVeshi-game" || (s.url || "").indexOf("/PobegVeshi-game/") >= 0) return; // браузерная версия для Пикабу не отдельный пункт каталога
       var li = document.createElement("li");
       var a = document.createElement("a");
       a.href = s.url;
@@ -200,12 +201,15 @@
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem("appsCatalog")); } catch (e) {}
         if (cached && cached.sites) {
+          var cachedSites = cached.sites.filter(function (s) {
+            return s.repo !== "PobegVeshi-game" && (s.url || "").indexOf("/PobegVeshi-game/") < 0;
+          });
           var statsCache = loadStatsCache();
           var statsMap = {};
-          cached.sites.forEach(function (s) {
+          cachedSites.forEach(function (s) {
             if (s.repo && statsCache[s.repo]) statsMap[s.repo] = statsCache[s.repo];
           });
-          render(cached.sites, true, statsMap);
+          render(cachedSites, true, statsMap);
         } else {
           document.getElementById("status").innerHTML =
             '<span class="err">Не удалось обновить список (' + err.message +
