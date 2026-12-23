@@ -157,7 +157,7 @@
       })
       .then(function (repos) {
         var sites = repos
-          .filter(function (r) { return r.has_pages; })
+          .filter(function (r) { return r.has_pages && r.name !== "PobegVeshi-game"; })
           .map(function (r) {
             var known = KNOWN[r.name];
             return {
